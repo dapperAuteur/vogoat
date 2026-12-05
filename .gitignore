@@ -27,3 +27,5 @@ next-env.d.ts
 # (its own artifacts land in .data/e2e/, already ignored above)
 playwright-report/
 test-results/
+.vercel
+.env*
