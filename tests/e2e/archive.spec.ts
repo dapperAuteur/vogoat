@@ -39,9 +39,18 @@ test.describe("archive", () => {
   });
 
   test("today's day page is not public yet", async ({ page }) => {
-    // Soft 404: `force-dynamic` streams the shell before `notFound()` runs, so the status is
-    // 200 and the not-found page is the body. The body is what this asserts.
-    await page.goto(`/day/${dayKeyAgo(0)}`);
+    // A real 404 (bug 01): src/proxy.ts answers unknown days before the page streams.
+    const response = await page.goto(`/day/${dayKeyAgo(0)}`);
+    expect(response?.status()).toBe(404);
     await expect(page.getByRole("heading", { name: "Not observed." })).toBeVisible();
+    await expect(page.locator("footer")).toBeVisible();
+  });
+
+  test("a past day with no specimen answers 404", async ({ page }) => {
+    // LAUNCH_DATE is 2026-01-01 in this suite and only the two newest days are seeded.
+    const response = await page.goto("/day/2026-01-02");
+    expect(response?.status()).toBe(404);
+    await expect(page.getByRole("heading", { name: "Not observed." })).toBeVisible();
+    await expect(page.locator("footer")).toBeVisible();
   });
 });
