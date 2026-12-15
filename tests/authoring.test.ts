@@ -79,15 +79,15 @@ describe("authoring queue", () => {
     expect(d2.recipeId).toBe(r2.data.recipeId);
   });
 
-  it("swaps to an approved unused script and releases the old one", async () => {
+  it("swaps to an approved unused script and releases the old one (never paired before: used_on back to null)", async () => {
     const dailies = await db.select().from(schema.daily).orderBy(schema.daily.dayDate);
     const target = dailies[0];
     const [spare] = await db.insert(schema.script).values({ body: "Spare script.", batch: 2, status: "use" }).returning();
     const [never] = await db.select().from(schema.script).where(eq(schema.script.status, "never"));
-    const bad = await swapScript(db, target.id, never.id);
+    const bad = await swapScript(db, target.id, never.id, TODAY);
     expect(!bad.ok && bad.code).toBe("bad_script");
     const oldScriptId = target.scriptId;
-    const good = await swapScript(db, target.id, spare.id);
+    const good = await swapScript(db, target.id, spare.id, TODAY);
     expect(good.ok).toBe(true);
     const [released] = await db.select().from(schema.script).where(eq(schema.script.id, oldScriptId));
     expect(released.usedOn).toBeNull();

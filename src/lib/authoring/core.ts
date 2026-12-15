@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, gte, isNull, inArray } from "drizzle-orm";
+import { and, asc, eq, gte, max, ne } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { animalVerdict, creature, daily, script } from "@/db/schema";
 import { err, ok, type ActionResult } from "@/lib/action-result";
@@ -7,6 +7,7 @@ import { ANIMALS_BY_SIZE, deriveCreature, type BaseAnimal } from "@/lib/game/cre
 import { shiftDay, type DayKey } from "@/lib/game/day";
 import { recipeFromId, type Recipe } from "@/lib/game/recipe";
 import { RECENT_WINDOW_DAYS, pickRecipeId } from "@/lib/game/sampler";
+import { eligibleScripts, scriptEligibility } from "@/lib/scripts/pool";
 
 // The authoring console core (PRD §6): BAM curates (recipe, script, creature) rows ahead of
 // time; only approved rows publish; the runway rule wants >= 14 approved days queued.
@@ -46,21 +47,20 @@ async function excludedAnimals(db: Db): Promise<Set<string>> {
   return new Set(rows.map((r) => r.animal));
 }
 
-/** Creates draft dailies for the next `days` dates that have no row yet. */
+/**
+ * Creates draft dailies for the next `days` dates that have no row yet. Scripts come from the
+ * shared pool rule (src/lib/scripts/pool.ts): fresh ones first, `use` ahead of `backlog`, then
+ * the unheard and recycled ones in the seeded shuffle.
+ */
 export async function extendQueue(db: Db, args: { today: DayKey; days: number }): Promise<ActionResult<{ created: number; skippedNoScript: number }>> {
-  const [existing, pool, excluded] = await Promise.all([
+  const [existing, scripts, excluded] = await Promise.all([
     db.select({ dayDate: daily.dayDate, recipeId: daily.recipeId, recipe: daily.recipe }).from(daily).orderBy(asc(daily.dayDate)),
-    db
-      .select({ id: script.id, status: script.status })
-      .from(script)
-      .where(and(inArray(script.status, ["backlog", "use"]), isNull(script.usedOn)))
-      .orderBy(asc(script.createdAt)),
+    eligibleScripts(db, { today: args.today, freshOrder: "use-first" }),
     excludedAnimals(db),
   ]);
   const byDate = new Map(existing.map((r) => [r.dayDate, r]));
   const usedIds = new Set(existing.map((r) => r.recipeId));
   const recent: Recipe[] = existing.map((r) => r.recipe).slice(-RECENT_WINDOW_DAYS).reverse();
-  const scripts = [...pool.filter((s) => s.status === "use"), ...pool.filter((s) => s.status === "backlog")];
   let created = 0;
   let skippedNoScript = 0;
   for (let i = 0; i < args.days; i++) {
@@ -152,17 +152,25 @@ export async function rerollRecipe(db: Db, dailyId: string): Promise<ActionResul
   return ok({ recipeId });
 }
 
-/** Swap in a different approved, unused script; the old one returns to the pool. */
-export async function swapScript(db: Db, dailyId: string, scriptId: string): Promise<ActionResult<null>> {
+/**
+ * Swap in a different eligible script (fresh, unheard or recycled as of `today`; never one
+ * paired into today's or a later daily). The old one returns to the pool with `used_on` set
+ * back to its previous pairing, if it had one, since `used_on` means "last paired on".
+ */
+export async function swapScript(db: Db, dailyId: string, scriptId: string, today: DayKey): Promise<ActionResult<null>> {
   const row = await loadDaily(db, dailyId);
   if (!row) return err("not_found", "No such daily.");
   if (row.d.status !== "draft") return err("wrong_state", "Swap on drafts only; revert an approved day first.");
   const [candidate] = await db.select().from(script).where(eq(script.id, scriptId));
-  if (!candidate || (candidate.status !== "use" && candidate.status !== "backlog") || candidate.usedOn !== null) {
-    return err("bad_script", "Pick an approved, unused script.");
+  if (!candidate || !(await scriptEligibility(db, candidate, today))) {
+    return err("bad_script", "Pick an approved script that is fresh or back in the queue.");
   }
   await db.transaction(async (tx) => {
-    await tx.update(script).set({ usedOn: null }).where(eq(script.id, row.d.scriptId));
+    const [previous] = await tx
+      .select({ dayDate: max(daily.dayDate) })
+      .from(daily)
+      .where(and(eq(daily.scriptId, row.d.scriptId), ne(daily.id, dailyId)));
+    await tx.update(script).set({ usedOn: previous?.dayDate ?? null }).where(eq(script.id, row.d.scriptId));
     await tx.update(script).set({ usedOn: row.d.dayDate }).where(eq(script.id, scriptId));
     await tx.update(daily).set({ scriptId, updatedAt: new Date() }).where(eq(daily.id, dailyId));
   });

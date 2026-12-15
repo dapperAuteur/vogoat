@@ -39,7 +39,7 @@ shareable creature.**
 Not a voice course (link out). Not a podcast platform (Stream owns that). Not a social network
 (no feed, no follows in v1).
 
-## 3. Decisions locked (BAM, 2026-08-30; Workshop added 2026-08-31)
+## 3. Decisions locked (BAM, 2026-08-30; Workshop added 2026-08-31; script recycling added 2026-12-15)
 
 | Decision | Choice |
 |---|---|
@@ -54,6 +54,7 @@ Not a voice course (link out). Not a podcast platform (Stream owns that). Not a 
 | Creature | Derived from the recipe (size → animal class, attitude → expression, age → accessories, effort → pose), rendered from a layered 2D asset library at authoring time. No runtime AI image generation. Goat reserved for milestones. |
 | Collection | **The Guild** (renamed from Guild by BAM, 2026-09-02) — archive grid of every creature you've performed. Streak + collection are the retention pair. |
 | Script | Original micro-scripts, mundane, never McStay's lines. **BAM approves every script** via a weekly 20-script batch ritual → **§8**. |
+| Script recycling | **Scripts recycle** (BAM, 2026-12-15). A `use` or `backlog` script may be paired into a daily when it is **fresh** (never paired), **unheard** (its last daily is in the past and got no submitted take: the day passed and nobody entered, so the line goes back into the queue; a draft whose date passed unpublished counts too), or **recycled** (last paired 90 or more days ago, heard or not; `RECYCLE_AFTER_DAYS` in `src/lib/scripts/pool.ts`, one line to change). A script paired into today's or a future daily is never eligible. Fresh scripts go first in creation order; returning ones follow in a seeded shuffle keyed by script and last pairing date, so each pass through the pool comes out in a different order and two runs on the same day agree. `script.used_on` means **last paired on** and is overwritten at each pairing; old dailies keep their `script_id`, so the archive, the Guild and share pages are unchanged. Audio expires at 30 days, so a replayed script meets no stored take. |
 | The Workshop | **Admin-only daily writing feature** (BAM, 2026-08-31): one randomly-ordered literary device per day, BAM writes a piece using it → **§9**. Gated by role, not hardcoded to a user. |
 | Placement | WitUS product, repo **`claude/vogoat`**, **`vogoat.witus.online`** (vogoat.com is taken — subdomain only, no purchase), OIDC client of `accounts.witus.online`. |
 | Age | **13+.** |
@@ -261,7 +262,9 @@ Neon Postgres (own instance, never shared) + Drizzle ORM.
 `ADMIN_EMAIL` at first SSO sign-in — no hardcoded email in code.
 
 **`script`** — `id` · `body` · `status` (`candidate|use|backlog|never`) · `batch` (int) ·
-`decided_at` · `notes` · `used_on` (date, nullable)
+`decided_at` · `notes` · `used_on` (date, nullable: the day of the daily this script was last
+paired into, overwritten each time it is paired again; null means never paired. Eligibility to
+be paired again is computed from it and from the takes of that daily, see §3 "Script recycling")
 
 **`creature`** — `id` · `name` · `base_animal` · `layers` (jsonb) · `image_url` (rendered at
 authoring time)

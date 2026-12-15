@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, lt } from "drizzle-orm";
+import { desc, eq, lt } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { animalVerdict, creature, daily, script, type DailyStatus } from "@/db/schema";
 import { type DayKey, dayKey, dayNumber } from "@/lib/game/day";
@@ -6,6 +6,7 @@ import type { CreatureLayers } from "@/lib/game/creature";
 import { assembleFallback } from "@/lib/game/never-dark";
 import type { Recipe } from "@/lib/game/recipe";
 import { RECENT_WINDOW_DAYS } from "@/lib/game/sampler";
+import { eligibleScripts } from "@/lib/scripts/pool";
 
 export type DailyView = {
   id: string;
@@ -38,23 +39,20 @@ export async function getDailyForToday(db: Db, opts: DailyOptions): Promise<Dail
   const existing = await loadDaily(db, key);
   if (existing) return finalize(db, existing, key, opts.launchDate);
 
-  const [used, recent, scripts, neverAnimals] = await Promise.all([
+  const [used, recent, pool, neverAnimals] = await Promise.all([
     db.select({ recipeId: daily.recipeId }).from(daily),
     db.select({ recipe: daily.recipe }).from(daily).where(lt(daily.dayDate, key)).orderBy(desc(daily.dayDate)).limit(RECENT_WINDOW_DAYS),
-    db
-      .select({ id: script.id, body: script.body, status: script.status })
-      .from(script)
-      .where(and(inArray(script.status, ["backlog", "use"]), isNull(script.usedOn)))
-      .orderBy(asc(script.createdAt)),
+    // Backlog first within the fresh group: `use` scripts are the ones BAM wants in authored
+    // dailies. Fresh scripts go first; unheard and recycled ones only when no fresh one is left.
+    eligibleScripts(db, { today: key, freshOrder: "backlog-first" }),
     db.select({ animal: animalVerdict.animal }).from(animalVerdict).where(eq(animalVerdict.status, "never")),
   ]);
-  // Backlog first: `use` scripts are the ones BAM wants in authored dailies.
-  const pool = [...scripts.filter((s) => s.status === "backlog"), ...scripts.filter((s) => s.status === "use")];
+  const fresh = pool.filter((s) => s.eligibility === "fresh");
   const fallback = assembleFallback({
     dayKey: key,
     usedRecipeIds: new Set(used.map((u) => u.recipeId)),
     recentRecipes: recent.map((r) => r.recipe),
-    scripts: pool,
+    scripts: (fresh.length > 0 ? fresh : pool).map((s) => ({ id: s.id, body: s.body })),
     excludedAnimals: new Set(neverAnimals.map((n) => n.animal)),
   });
   if (!fallback) throw new NoScriptAvailableError();
