@@ -3,6 +3,9 @@ import Link from "next/link";
 import { asc } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { script } from "@/db/schema";
+import { dayKey } from "@/lib/game/day";
+import { env } from "@/lib/env";
+import { classifyScript, heardPairings, pairingKey, recycleDate } from "@/lib/scripts/pool";
 import { requireAdmin } from "@/lib/session";
 import { submitVerdict } from "./actions";
 
@@ -20,8 +23,21 @@ const STATUS_STYLE: Record<string, string> = {
 export default async function ScriptTriagePage() {
   await requireAdmin();
   const db = await getDb();
-  const rows = await db.select().from(script).orderBy(asc(script.batch), asc(script.createdAt));
+  const today = dayKey(new Date(), env.DAILY_TIMEZONE);
+  const [rows, heard] = await Promise.all([
+    db.select().from(script).orderBy(asc(script.batch), asc(script.createdAt)),
+    heardPairings(db, today),
+  ]);
   const undecided = rows.filter((r) => r.status === "candidate").length;
+  /** "Last paired into the daily of X", plus whether recycling has put it back in the queue. */
+  function pairingNote(row: (typeof rows)[number]): string | null {
+    if (!row.usedOn) return null;
+    const eligibility = classifyScript(row, { today, heard: heard.has(pairingKey(row.id, row.usedOn)) });
+    const base = `Last paired into the daily of ${row.usedOn}`;
+    if (eligibility === "unheard") return `${base}; back in the queue (no entries that day).`;
+    if (eligibility === "recycled") return `${base}; back in the queue since ${recycleDate(row.usedOn)}.`;
+    return `${base}.`;
+  }
 
   return (
     <main id="main" className="mx-auto flex min-h-dvh w-full max-w-md flex-col gap-4 px-5 py-6">
@@ -67,7 +83,7 @@ export default async function ScriptTriagePage() {
                 </form>
               ))}
             </div>
-            {row.usedOn ? <p className="mt-2 text-xs text-muted">Paired into the daily of {row.usedOn}.</p> : null}
+            {row.usedOn ? <p className="mt-2 text-xs text-muted">{pairingNote(row)}</p> : null}
           </li>
         ))}
       </ul>

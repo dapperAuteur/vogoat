@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { and, asc, eq, gte, isNull, inArray } from "drizzle-orm";
+import { asc, eq, gte } from "drizzle-orm";
 import { CreatureSvg } from "@/components/creature-svg";
 import { getDb } from "@/db/client";
 import { creature, daily, script } from "@/db/schema";
@@ -8,6 +8,7 @@ import { RUNWAY_ALERT_BELOW, RUNWAY_TARGET, getRunway } from "@/lib/authoring/co
 import { dayKey } from "@/lib/game/day";
 import { headlineTraits } from "@/lib/game/recipe";
 import { env } from "@/lib/env";
+import { eligibleScripts } from "@/lib/scripts/pool";
 import { requireAdmin } from "@/lib/session";
 import {
   approveDailyAction,
@@ -41,11 +42,8 @@ export default async function DailyAuthoringPage() {
     .innerJoin(script, eq(script.id, daily.scriptId))
     .where(gte(daily.dayDate, today))
     .orderBy(asc(daily.dayDate));
-  const spareScripts = await db
-    .select({ id: script.id, body: script.body })
-    .from(script)
-    .where(and(inArray(script.status, ["use", "backlog"]), isNull(script.usedOn)))
-    .orderBy(asc(script.createdAt));
+  // The same rule extendQueue and swapScript use: fresh scripts, then unheard and recycled ones.
+  const spareScripts = await eligibleScripts(db, { today, freshOrder: "use-first" });
   const low = runway.consecutive < RUNWAY_ALERT_BELOW;
 
   return (

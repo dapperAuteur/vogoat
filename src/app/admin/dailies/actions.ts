@@ -53,6 +53,6 @@ export async function swapScriptAction(formData: FormData): Promise<void> {
   if (typeof dailyId !== "string" || typeof scriptId !== "string") return;
   if (!uuid.safeParse(dailyId).success || !uuid.safeParse(scriptId).success) return;
   const db = await getDb();
-  await swapScript(db, dailyId, scriptId);
+  await swapScript(db, dailyId, scriptId, dayKey(new Date(), env.DAILY_TIMEZONE));
   refresh();
 }

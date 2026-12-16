@@ -19,7 +19,7 @@ export type FallbackInput = {
   dayKey: string;
   usedRecipeIds: ReadonlySet<number>;
   recentRecipes: readonly Recipe[];
-  /** Scripts eligible for pairing: status `backlog` first, then unused `use` (invariant 3). */
+  /** Scripts eligible for pairing today (src/lib/scripts/pool.ts): `backlog` first, then `use` (invariant 3). */
   scripts: readonly FallbackScript[];
   /** Animals BAM marked `never`; skipped by derivation (class falls back if emptied). */
   excludedAnimals?: ReadonlySet<string>;
