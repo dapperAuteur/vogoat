@@ -27,7 +27,7 @@
     "@neondatabase/serverless": "^1.0.2",
     "@vercel/analytics": "^2.0.1",
     "@vercel/blob": "^2.8.0",
-    "better-auth": "^1.7.14",
+    "better-auth": "^1.7.16",
     "clsx": "^2.1.1",
     "csv-parse": "^6.2.1",
     "drizzle-orm": "^0.45.2",
